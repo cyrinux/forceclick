@@ -1,0 +1,7 @@
+/forceclick
+/test_state
+*.gcda
+*.gcno
+*.gcov
+__pycache__/
+/result

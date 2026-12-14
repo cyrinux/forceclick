@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""forceclick-menu: see forceclick_menu/main.py."""
+import sys
+
+from forceclick_menu.main import main
+
+sys.exit(main())
