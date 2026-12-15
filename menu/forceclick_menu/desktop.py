@@ -30,8 +30,14 @@ def child_env():
     return {k: v for k, v in os.environ.items() if k not in PRIVATE_ENV}
 
 
+_bus_conn = None
+
+
 def _bus():
-    return Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    global _bus_conn
+    if _bus_conn is None:
+        _bus_conn = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    return _bus_conn
 
 
 def _call(name, path, iface, method, args, reply=None):
@@ -73,20 +79,34 @@ def firefox_playing():
     return False
 
 
+def _sh_quote(word):
+    """Single-quote one word for sh -c."""
+    return "'" + word.replace("'", "'\\''") + "'"
+
+
 def launch(argv):
     """Start a program in its own transient systemd unit (as `systemd-run
     --user`, over D-Bus): it gets its own cgroup instead of the forceclick
     service's, so restarting the service does not kill a browser started
-    from here, and nothing is left behind in it."""
+    from here, and nothing is left behind in it.
+
+    The unit runs the command through sh, as the fallback spawn does: argv[0]
+    may be a shell helper (browser, screenshot-area, screenshot-ocr) or a
+    function from the login shell profile. A unit does not get that profile,
+    so helpers that are plain files on PATH are resolved here and run
+    directly; the rest go through sh with each argument quoted."""
     exe = shutil.which(argv[0], path=os.environ.get("PATH"))
-    if not exe:
-        log("not found:", argv[0])
-        return
-    unit = f"app-forceclick-{os.path.basename(exe)}-{uuid.uuid4().hex[:8]}.service"
+    if exe:
+        exec_argv = [exe, *argv[1:]]
+    else:
+        sh = shutil.which("sh", path=os.environ.get("PATH")) or "/bin/sh"
+        exec_argv = [sh, "-c", " ".join(_sh_quote(a) for a in argv)]
+    desc = " ".join(argv)
+    unit = f"app-forceclick-{os.path.basename(argv[0])}-{uuid.uuid4().hex[:8]}.service"
     env = [f"{k}={v}" for k, v in child_env().items()]
     props = [
-        ("Description", GLib.Variant("s", f"forceclick: {' '.join(argv)[:80]}")),
-        ("ExecStart", GLib.Variant("a(sasb)", [(exe, [exe, *argv[1:]], False)])),
+        ("Description", GLib.Variant("s", f"forceclick: {desc[:80]}")),
+        ("ExecStart", GLib.Variant("a(sasb)", [(exec_argv[0], exec_argv, False)])),
         ("Environment", GLib.Variant("as", env)),
         ("WorkingDirectory", GLib.Variant("s", os.path.expanduser("~"))),
         ("CollectMode", GLib.Variant("s", "inactive-or-failed")),
@@ -97,7 +117,8 @@ def launch(argv):
               GLib.Variant("(ssa(sv)a(sa(sv)))", (unit, "fail", props, [])), "(o)")
     except GLib.Error as err:
         log("launch via systemd failed, spawning directly:", err.message)
-        subprocess.Popen([exe, *argv[1:]], env=child_env(), start_new_session=True,
+        program = argv if exe else ["sh", "-c", " ".join(_sh_quote(a) for a in argv)]
+        subprocess.Popen(program, env=child_env(), start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 
@@ -128,17 +149,24 @@ def clipboard_text():
 
 
 def save_clipboard():
-    """(mime type, bytes) of the clipboard, whatever it holds, or None."""
+    """(mime types, bytes) of the clipboard, whatever it holds, or None.
+    All types are handed back to wl-copy: a text clipboard commonly offers
+    text/plain;charset=utf-8, text/plain and UTF8_STRING together."""
     types = run(["wl-paste", "--list-types"], capture=True, quiet=True)
-    mime = types.decode("utf-8", "replace").split("\n", 1)[0].strip() if types else ""
-    data = run(["wl-paste", "--type", mime], capture=True) if mime else None
-    return (mime, data) if data is not None else None
+    mimes = [t for t in types.decode("utf-8", "replace").splitlines() if t.strip()] if types else []
+    for mime in mimes:
+        data = run(["wl-paste", "--type", mime], capture=True)
+        if data is not None:
+            return (mimes, data)
+    return None
 
 
 def restore_clipboard(saved):
     if saved:
-        mime, data = saved
-        run(["wl-copy", "--type", mime], data=data)
+        mimes, data = saved
+        run(["wl-copy", "--type", mimes[0]], data=data)
+        for mime in mimes[1:]:
+            run(["wl-copy", "--type", mime])
 
 
 def set_clipboard(text):

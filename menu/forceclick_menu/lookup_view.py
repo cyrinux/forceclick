@@ -58,6 +58,7 @@ class LookupView(Gtk.Box):
         self.long_text, self.summary_label = long_text, None
         self.actions = actions
         self.pages, self.buttons, self.urls = {}, {}, {}
+        self._cancels = []
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
                                transition_duration=120)
         self.stack.set_size_request(WIDTH, HEIGHT)
@@ -72,6 +73,12 @@ class LookupView(Gtk.Box):
         if not long_text:
             self.drop("summary")
         self.show_tab("summary" if long_text else "dictionary" if word else "translation")
+
+    def cancel_all(self):
+        """The card closed: drop pending sources, stop calling back."""
+        for cancel in self._cancels:
+            cancel()
+        self._cancels.clear()
 
     # Structure ------------------------------------------------------------
 
@@ -104,6 +111,7 @@ class LookupView(Gtk.Box):
         for widget in widgets:
             box.append(widget)
         name = next(n for n, b in self.pages.items() if b is box)
+        self.urls.pop(name, None)  # a stale link must not stay "More"
         if url:
             self.urls[name] = url
             more = label(f'<a href="{esc(url)}">{esc(self.more_label(name))}</a>',
@@ -152,7 +160,11 @@ class LookupView(Gtk.Box):
         was_current = self.current == name
         self.buttons[name].set_visible(False)
         if was_current:
-            self.show_tab(self.visible_tabs()[0])
+            tabs = self.visible_tabs()
+            # The first tab is the summary, which is still loading.
+            self.show_tab(next((t for t in tabs if t in ("dictionary", "translation",
+                                                         "wikipedia", "actions")),
+                               tabs[0]))
 
     def scroll(self, steps):
         scroller = self.stack.get_visible_child()
@@ -167,17 +179,23 @@ class LookupView(Gtk.Box):
 
     # Loading --------------------------------------------------------------
 
+    def _track(self, cancel):
+        self._cancels.append(cancel)
+
     def start(self):
         if self.long_text:
-            summary.stream(self.long_text, self.on_summary_text, self.on_summary_done)
+            self._track(summary.stream(self.long_text, self.on_summary_text,
+                                       self.on_summary_done))
         kinds = translate.WORD_KINDS if self.word else translate.TEXT_KINDS
-        translate.fetch_json(translate.request_url(self.text, "fr", kinds), self.on_first)
+        self._track(translate.fetch_json(
+            translate.request_url(self.text, "fr", kinds), self.on_first))
 
     def on_first(self, data, error):
         source = translate.parse_translation(data)[1] if data else ""
         if self.word:
-            translate.fetch_json(lookup.wikipedia_url(self.word, lookup.wiki_lang(source)),
-                                 self.on_wikipedia)
+            self._track(translate.fetch_json(
+                lookup.wikipedia_url(self.word, lookup.wiki_lang(source)),
+                self.on_wikipedia))
         if error:
             self.set_error("translation", f"Translation failed: {error}")
             if self.word:
@@ -187,8 +205,9 @@ class LookupView(Gtk.Box):
             self.show_dictionary(lookup.parse_dictionary(self.word, data), source)
         target = translate.target_for(self.text, data)
         if target:
-            translate.fetch_json(translate.request_url(self.text, target, ("t", "bd")),
-                                 lambda d, e: self.on_translation(d, e, target))
+            self._track(translate.fetch_json(
+                translate.request_url(self.text, target, ("t", "bd")),
+                lambda d, e: self.on_translation(d, e, target)))
         else:
             self.on_translation(data, None, "fr")
 
@@ -210,6 +229,11 @@ class LookupView(Gtk.Box):
     def on_summary_done(self, error):
         if error:
             self.set_error("summary", error)
+            return
+        if self.summary_label is None:  # "done" with no text at all
+            self.set_error("summary", "Empty summary")
+        elif not self.summary_label.get_text().strip():
+            self.drop("summary")
 
     def on_wikipedia(self, data, _error):
         article = lookup.parse_article(data)
@@ -265,9 +289,8 @@ class LookupView(Gtk.Box):
                          f'{esc(lookup.language_name(result.source))} → '
                          f'{esc(lookup.language_name(result.target))}</span>'),
                    label(f'<span size="large">{esc(result.text)}</span>', "lookup-result")]
-        for group in result.alternatives:
-            widgets.append(label(f"<i>{esc(group.pos)}</i>  {esc(', '.join(group.items))}",
-                                 "lookup-sense"))
+        widgets += [label(f"<i>{esc(group.pos)}</i>  {esc(', '.join(group.items))}",
+                          "lookup-sense") for group in result.alternatives]
         self.set_page(self.pages["translation"], widgets,
                       lookup.translate_page(self.text, result.target))
 

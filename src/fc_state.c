@@ -12,6 +12,15 @@ struct fc_state fc_init(struct fc_config cfg)
 	return s;
 }
 
+static int rearm_below(const struct fc_config *cfg)
+{
+	/* A hysteresis as large as the threshold must not re-arm at 0 or
+	 * below, or an untouched pad would fire on every click. */
+	int below = cfg->deep_threshold - cfg->hysteresis;
+
+	return below > 0 ? below : 0;
+}
+
 static struct fc_state check_deep(struct fc_state s, unsigned *out)
 {
 	if (!s.button_down)
@@ -19,8 +28,7 @@ static struct fc_state check_deep(struct fc_state s, unsigned *out)
 	if (!s.deep_fired && s.pressure >= s.cfg.deep_threshold) {
 		s.deep_fired = true;
 		*out |= FC_PLAY_DEEP | FC_FIRE;
-	} else if (s.deep_fired &&
-		   s.pressure < s.cfg.deep_threshold - s.cfg.hysteresis) {
+	} else if (s.deep_fired && s.pressure < rearm_below(&s.cfg)) {
 		s.deep_fired = false; /* re-arm while still clicked */
 	}
 	return s;

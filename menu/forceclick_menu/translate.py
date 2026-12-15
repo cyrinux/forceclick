@@ -48,7 +48,8 @@ def target_for(text, data):
 
 def fetch_json(url, done):
     """GET url, then done(data, error) on the main loop: data is the decoded
-    JSON (None on failure), error a short message (None on success)."""
+    JSON (None on failure), error a short message (None on success).
+    Returns a cancel() function that drops the request (no callback)."""
     import gi
     gi.require_version("Soup", "3.0")
     from gi.repository import GLib, Soup
@@ -58,12 +59,23 @@ def fetch_json(url, done):
         _session = Soup.Session(timeout=TIMEOUT_S, idle_timeout=TIMEOUT_S,
                                 user_agent=USER_AGENT)
     msg = Soup.Message.new("GET", url)
+    cancelled = False
+
+    def cancel():
+        nonlocal cancelled
+        cancelled = True
+        _session.cancel(msg)
 
     def finished(session, result):
+        if cancelled:
+            return
         try:
             body = session.send_and_read_finish(result)
         except GLib.Error as err:
-            done(None, err.message)
+            if not cancelled:
+                done(None, err.message)
+            return
+        if cancelled:
             return
         if msg.get_status() != 200:
             done(None, f"HTTP {msg.get_status()}")
@@ -74,3 +86,4 @@ def fetch_json(url, done):
             done(None, "unexpected reply")
 
     _session.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, None, finished)
+    return cancel

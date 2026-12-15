@@ -89,6 +89,21 @@ static void test_release_rearms_and_dup_ignored(void)
 	CHECK(a == (FC_PLAY_PRESS | FC_PLAY_DEEP | FC_FIRE));
 }
 
+static void test_hysteresis_larger_than_threshold_does_not_rearm(void)
+{
+	unsigned a;
+	const struct fc_config cfg = { .deep_threshold = 100, .hysteresis = 200 };
+	struct fc_state s = fc_init(cfg);
+	s = fc_on_button(s, true, &a);
+	s = fc_on_pressure(s, 100, &a);
+	CHECK(a == (FC_PLAY_DEEP | FC_FIRE));
+	s = fc_on_pressure(s, 0, &a); /* resting pad: must stay armed */
+	CHECK(a == FC_NONE);
+	CHECK(s.deep_fired);
+	s = fc_on_pressure(s, -1, &a);
+	CHECK(a == FC_NONE);
+}
+
 int main(void)
 {
 	test_normal_click();
@@ -97,6 +112,7 @@ int main(void)
 	test_no_deep_without_button();
 	test_button_down_already_deep();
 	test_release_rearms_and_dup_ignored();
+	test_hysteresis_larger_than_threshold_does_not_rearm();
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);
 		return EXIT_FAILURE;

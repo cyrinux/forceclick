@@ -31,6 +31,7 @@ def take_lock():
 def main():
     # An older forceclick daemon leaves SIGCHLD ignored, breaking wait().
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
     signal.alarm(MENU_DEADLINE_S)
     lock = take_lock()
     if lock is None:
@@ -50,13 +51,16 @@ def main():
                       firefox_playing=playing, editor=editor)
         return menu(ctx)
 
-    from .popup import choose  # GTK only once the cheap work is done
-    choice = choose(make_menu)
-    os.close(lock)  # released before long actions (screenshots, browser)
+    try:
+        from .popup import choose  # GTK only once the cheap work is done
+        choice = choose(make_menu)
+    finally:
+        os.close(lock)  # released before long actions (screenshots, browser)
     if choice is None:
         return 1
     signal.alarm(ACTION_DEADLINE_S)
     actions.run(choice, ctx)
+    signal.alarm(0)
     return 0
 
 

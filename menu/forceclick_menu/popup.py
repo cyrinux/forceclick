@@ -100,10 +100,15 @@ class Popup(Adw.Application):
         self.shown = False
         self.lookup = None
 
-    def finish(self, key):
-        self.choice = key
+    def shutdown(self):
+        if self.lookup is not None:
+            self.lookup.cancel_all()
         self.win.set_visible(False)  # gone before the action sends keys
         self.quit()
+
+    def finish(self, key):
+        self.choice = key
+        self.shutdown()
 
     def build_list(self):
         listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -192,6 +197,9 @@ class Popup(Adw.Application):
         (the Look Up pages scroll), so it never has to move."""
         if self.shown or self.pointer is None or self.selection is None:
             return
+        if not self.win.get_mapped() or not self.win.get_width():
+            GLib.idle_add(self.maybe_show)  # the surface is not sized yet
+            return
         self.shown = True
         _min, nat = self.card.get_preferred_size()
         spot = place(self.pointer, (nat.width, nat.height),
@@ -247,7 +255,7 @@ class Popup(Adw.Application):
 
     def on_key(self, _ctrl, keyval, _code, _state):
         if keyval == Gdk.KEY_Escape:
-            self.quit()
+            self.shutdown()
             return True
         char = chr(Gdk.keyval_to_unicode(keyval) or 0)
         if self.lookup and self.on_lookup_key(keyval, char):
@@ -266,7 +274,7 @@ class Popup(Adw.Application):
             inside = inside or (ok and bounds.contains_point(point))
         if not self.shown or not inside:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-            self.quit()
+            self.shutdown()
 
     # Setup ----------------------------------------------------------------
 

@@ -1,6 +1,7 @@
 #include "haptics.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -29,13 +30,17 @@ int haptic_upload(int fd, unsigned short usage, int intensity_pct)
 int haptic_play(int fd, int id)
 {
 	struct input_event ev;
+	ssize_t n;
 
+	if (id < 0 || id > UINT16_MAX)
+		return -EINVAL;
 	memset(&ev, 0, sizeof(ev));
 	ev.type = EV_FF;
 	ev.code = (unsigned short)id;
 	ev.value = 1;
-	if (write(fd, &ev, sizeof(ev)) != (ssize_t)sizeof(ev))
-		return -errno;
+	n = write(fd, &ev, sizeof(ev));
+	if (n != (ssize_t)sizeof(ev))
+		return -(n < 0 ? errno : EIO);
 	return 0;
 }
 

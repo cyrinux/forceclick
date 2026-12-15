@@ -15,7 +15,8 @@ TABS = (("m", "summary", "Summary"), ("d", "dictionary", "Dictionary"),
         ("t", "translation", "Translation"),
         ("w", "wikipedia", "Wikipedia"), ("a", "actions", "Actions"))
 URL_RE = re.compile(r"^(https?|ftp)://\S+$")
-PAGE_URL_RE = re.compile(r"^[a-z]+://")
+# Address-bar URLs: web/ftp links and Firefox's about:, ext+, moz-extension:...
+PAGE_URL_RE = re.compile(r"^([a-z]+://|(about|ext\+[a-z-]+|moz-extension|chrome):)")
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,8 @@ class Menu:
 def menu(ctx):
     text = ctx.selection.strip() if ctx.first and not ctx.is_url else ""
     one_line = "\n" not in text
-    return Menu(title=menu_title(ctx), subtitle=menu_subtitle(ctx), entries=entries(ctx),
+    return Menu(title=menu_title(ctx), subtitle=menu_subtitle(ctx),
+                entries=entries(ctx),
                 lookup_text=text[:MAX_SELECTION],
                 lookup_word=text if one_line and is_word(text) else "",
                 summary_text=text if summary.wanted(text) else "")

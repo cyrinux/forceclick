@@ -31,7 +31,9 @@ stdenv.mkDerivation {
   # The daemon (C) and forceclick-menu (Python, GTK popup), run on a deep press.
   postInstall = ''
     mkdir -p $out/share/forceclick
+    # Python package only: no bytecode cache, no stray test or tool files.
     cp -r menu/forceclick_menu $out/share/forceclick/
+    find $out/share/forceclick -name __pycache__ -prune -exec rm -rf {} +
     install -Dm755 menu/forceclick-menu $out/bin/forceclick-menu
     substituteInPlace $out/bin/forceclick-menu \
       --replace-fail "#!/usr/bin/env python3" "#!${python.interpreter}"
@@ -46,7 +48,7 @@ stdenv.mkDerivation {
   dontWrapGApps = true;
   postFixup = ''
     wrapGApp $out/bin/forceclick-menu \
-      --set LD_PRELOAD ${gtk4-layer-shell}/lib/libgtk4-layer-shell.so \
+      --prefix LD_PRELOAD : ${gtk4-layer-shell}/lib/libgtk4-layer-shell.so \
       --set GSK_RENDERER gl \
       --set GDK_DEBUG no-portals \
       --prefix PYTHONPATH : $out/share/forceclick

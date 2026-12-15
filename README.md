@@ -55,7 +55,7 @@ Built and tested on an Apple Silicon MacBook under
 usage: forceclick [options]
   -d DEV   event device (default: auto-detect pressure pad)
   -t N     deep-press pressure threshold (default 480, max 6000)
-  -H N     hysteresis before re-arming (default 100)
+  -H N     hysteresis before re-arming (default 100, max 6000)
   -b       play a second haptic bump on deep press (experimental)
   -P PCT   deep press bump intensity 0-100 (default 100)
   -e CMD   shell command to run on deep press
@@ -148,9 +148,10 @@ gtk4-layer-shell (preloaded through `LD_PRELOAD`) and libsoup 3; see
 
 ## Tests
 
-`make check` runs the C state machine tests. The menu's pure logic is
-tested with `PYTHONPATH=menu python3 -m unittest discover -s menu/tests`.
-`nix flake check` runs both.
+`make check` runs the C state machine tests and the menu's pure-logic
+Python tests (`PYTHONPATH=menu python3 -m unittest discover -s menu/tests`;
+in Nix, set `PYTHON=` to the interpreter that has PyGObject). `nix flake
+check` runs both.
 
 ## License
 

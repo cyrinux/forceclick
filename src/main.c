@@ -56,7 +56,7 @@ static void usage(const char *argv0)
 		"usage: %s [options]\n"
 		"  -d DEV   event device (default: auto-detect pressure pad)\n"
 		"  -t N     deep-press pressure threshold (default 480, max 6000)\n"
-		"  -H N     hysteresis before re-arming (default 100)\n"
+		"  -H N     hysteresis before re-arming (default 100, max 6000)\n"
 		"  -b       play a second haptic bump on deep press (experimental)\n"
 		"  -P PCT   deep press bump intensity 0-100 (default 100)\n"
 		"  -e CMD   shell command to run on deep press\n"
@@ -91,8 +91,8 @@ static struct options parse_args(int argc, char **argv)
 	while ((c = getopt(argc, argv, "d:t:H:P:e:bcvh")) != -1) {
 		switch (c) {
 		case 'd': o.device = optarg; break;
-		case 't': o.threshold = parse_int(optarg, 1, 65535, "threshold"); break;
-		case 'H': o.hysteresis = parse_int(optarg, 0, 65535, "hysteresis"); break;
+		case 't': o.threshold = parse_int(optarg, 1, 6000, "threshold"); break;
+		case 'H': o.hysteresis = parse_int(optarg, 0, 6000, "hysteresis"); break;
 		case 'P': o.deep_pct = parse_int(optarg, 0, 100, "intensity"); break;
 		case 'e': o.exec_cmd = optarg; break;
 		case 'b': o.bump = true; break;
@@ -116,7 +116,17 @@ static bool is_haptic_pressurepad(int fd)
 	return TEST_BIT(INPUT_PROP_PRESSUREPAD, props) && TEST_BIT(FF_HAPTIC, ff);
 }
 
-static int open_device(const char *path)
+/* Write access is only needed to upload haptic effects (-b). */
+static int open_node(const char *path, bool writable)
+{
+	int fd = open(path, (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC);
+
+	if (fd < 0 && writable)
+		fd = open(path, O_RDONLY | O_CLOEXEC);
+	return fd;
+}
+
+static int open_device(const char *path, bool writable)
 {
 	DIR *dir;
 	struct dirent *de;
@@ -124,15 +134,21 @@ static int open_device(const char *path)
 	int fd;
 
 	if (path)
-		return open(path, O_RDWR | O_CLOEXEC);
+		return open_node(path, writable);
 	dir = opendir("/dev/input");
 	if (!dir)
 		return -1;
 	while ((de = readdir(dir))) {
-		if (strncmp(de->d_name, "event", 5))
+		size_t len = strlen(de->d_name);
+
+		/* event12, but not event12_backup. */
+		if (len < 6 || strncmp(de->d_name, "event", 5) ||
+		    strspn(de->d_name + 5, "0123456789") != len - 5)
 			continue;
-		snprintf(buf, sizeof(buf), "/dev/input/%s", de->d_name);
-		fd = open(buf, O_RDWR | O_CLOEXEC);
+		if (snprintf(buf, sizeof(buf), "/dev/input/%s", de->d_name) >=
+		    (int)sizeof(buf))
+			continue;
+		fd = open_node(buf, writable);
 		if (fd < 0)
 			continue;
 		if (is_haptic_pressurepad(fd)) {
@@ -209,17 +225,28 @@ static int event_loop(int fd, const struct options *o)
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n != (ssize_t)sizeof(ev)) {
-			perror("read");
+			if (n == 0)
+				fprintf(stderr, "touchpad went away\n");
+			else if (n < 0)
+				perror("read");
+			else
+				fprintf(stderr, "short read from touchpad\n");
 			return -1;
 		}
+		if (ev.type == EV_SYN)
+			continue;
 		actions = FC_NONE;
 		if (ev.type == EV_KEY && ev.code == BTN_LEFT) {
 			if (o->verbose)
 				printf("button %s\n", ev.value ? "down" : "up");
 			s = fc_on_button(s, ev.value != 0, &actions);
-		}
-		else if (ev.type == EV_ABS && ev.code == ABS_PRESSURE)
+		} else if (ev.type == EV_ABS && ev.code == ABS_PRESSURE) {
 			s = fc_on_pressure(s, ev.value, &actions);
+			if (o->verbose && actions == FC_NONE &&
+			    ev.value >= o->threshold)
+				printf("pressure %d (threshold %d)\n", ev.value,
+				       o->threshold);
+		}
 		if (actions)
 			perform(fd, actions, o, &s);
 	}
@@ -238,7 +265,7 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	signal(SIGCHLD, SIG_IGN); /* reap --exec children (reset in the child) */
 
-	fd = open_device(o.device);
+	fd = open_device(o.device, o.bump && !o.calibrate);
 	if (fd < 0) {
 		fprintf(stderr, "cannot open touchpad: %s\n", strerror(errno));
 		return EXIT_FAILURE;

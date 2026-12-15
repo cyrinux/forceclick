@@ -114,6 +114,24 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(summary.clean("• a. • b\n•c"), "• a.\n• b\n• c")
         self.assertEqual(summary.clean("Summary:\n• a"), "Summary:\n• a")
 
+    def test_stream_cleaner_matches_clean(self):
+        # Feed one character at a time: same result as clean() on the whole.
+        text = "<think>hmm</think>\n• one. • two <b>\n•three"
+        cleaner = summary.StreamCleaner()
+        for ch in text:
+            cleaner.feed(ch)
+        self.assertEqual(cleaner._render(), summary.clean(text))
+        # An open think block hides its content while streaming.
+        self.assertEqual(summary.StreamCleaner().feed("<think>st"), "")
+        self.assertEqual(summary.StreamCleaner().feed("<think>st</think>• a"),
+                         "• a")
+        # Pieces split anywhere, including inside markers.
+        c = summary.StreamCleaner()
+        for piece in ("• a", " • ", "b<th", "ink>x</think>", "• c"):
+            c.feed(piece)
+        self.assertEqual(c._render(),
+                         summary.clean("• a • b<think>x</think>• c"))
+
     def test_error_message(self):
         missing = '{"error": "model \'q:1b\' not found"}'
         self.assertEqual(summary.error_message(404, missing, "q:1b"),
@@ -122,6 +140,10 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(summary.error_message(500, '{"error": "oom"}', "q"),
                          "Summary failed: oom")
         self.assertEqual(summary.error_message(502, "", "q"), "Summary failed: HTTP 502")
+        self.assertEqual(summary.status_message(400, missing, "q:1b"),
+                         "Model q:1b is missing: ollama pull q:1b")
+        self.assertEqual(summary.status_message(500, '{"error": "oom"}', "q"),
+                         "Summary failed: oom")
 
     def test_wanted(self):
         self.assertFalse(summary.wanted(" " * 1000))
@@ -139,7 +161,10 @@ class HelpersTest(unittest.TestCase):
     def test_is_page_url(self):
         self.assertTrue(is_page_url("https://a.b"))
         self.assertTrue(is_page_url("about://config"))
+        self.assertTrue(is_page_url("ext+container:name=x&url=y"))
+        self.assertTrue(is_page_url("moz-extension://abc/page.html"))
         self.assertFalse(is_page_url("not a url"))
+        self.assertFalse(is_page_url("mailto:x"))
         self.assertFalse(is_page_url(None))
 
 
